@@ -3,6 +3,7 @@ import re
 import uuid
 import sqlite3
 import urllib.request
+import json
 from datetime import datetime, timedelta
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.responses import FileResponse
@@ -22,6 +23,7 @@ app.add_middleware(
 
 ADMIN_SECRET_KEY = "MN_VIP_2026_SECRET"
 ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY", "")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 AUDIO_DIR = "generated_audio"
 os.makedirs(AUDIO_DIR, exist_ok=True)
 
@@ -40,18 +42,8 @@ def init_db():
 init_db()
 
 VOICE_MAP = {
-    "sokha": {
-        "edge_voice": "km-KH-PisethNeural",
-        "el_voice_id": "zOl3dPcOTT5RwQMeGFB4"
-    },
-    "bopha": {
-        "edge_voice": "km-KH-SreymomNeural",
-        "el_voice_id": "v6yz9RUqZmGMeXFumsjk"
-    },
-    "dara": {
-        "edge_voice": "km-KH-PisethNeural",
-        "el_voice_id": "zOl3dPcOTT5RwQMeGFB4"
-    }
+    "sokha": {"edge": "km-KH-PisethNeural", "el": "zOl3dPcOTT5RwQMeGFB4"},
+    "bopha": {"edge": "km-KH-SreymomNeural", "el": "v6yz9RUqZmGMeXFumsjk"}
 }
 
 def clean_text(text: str) -> str:
@@ -61,55 +53,25 @@ class TTSRequest(BaseModel):
     user_id: str
     text: str
     voice_id: str = "sokha"
+    rate: str = "+0%"
+    is_demo: bool = False
 
 class ApproveRequest(BaseModel):
     user_id: str
     days: int = 30
 
-@app.get("/api/status/{user_id}")
-def check_status(user_id: str):
-    if user_id == "MN-82647":
-        return {"is_vip": True, "days_remaining": 3650}
+class AIWriteRequest(BaseModel):
+    user_id: str
+    topic: str
 
-    conn = sqlite3.connect("mn_studio.db")
-    cursor = conn.cursor()
-    cursor.execute("SELECT expiry_date FROM users WHERE user_id = ?", (user_id,))
-    row = cursor.fetchone()
-    conn.close()
-
-    if not row or not row[0]:
-        return {"is_vip": False, "days_remaining": 0}
-
-    expiry = datetime.fromisoformat(row[0])
-    now = datetime.now()
-    if expiry > now:
-        days_left = (expiry - now).days + 1
-        return {"is_vip": True, "days_remaining": days_left}
-    else:
-        return {"is_vip": False, "days_remaining": 0}
-
-@app.post("/api/generate")
-async def generate_voice(req: TTSRequest):
-    cleaned = clean_text(req.text)
-    if not cleaned:
-        raise HTTPException(status_code=400, detail="សូមបញ្ចូលអត្ថបទជាមុនសិន!")
-    if len(cleaned) > 50000:
-        raise HTTPException(status_code=400, detail="អត្ថបទវែងពេក (អតិបរមា 50,000 តួអក្សរ)")
-
-    status = check_status(req.user_id)
-    if not status["is_vip"]:
-        raise HTTPException(status_code=403, detail="សូមទិញកញ្ចប់សមាជិក $10.00/ខែ ជាមុនសិន!")
-
-    if not ELEVENLABS_API_KEY:
-        raise HTTPException(status_code=500, detail="មិនទាន់បានដាក់ ELEVENLABS_API_KEY ក្នុង Server ទេ!")
-
-    cfg = VOICE_MAP.get(req.voice_id, VOICE_MAP["sokha"])
+async def create_cloned_audio(text: str, voice_id: str, rate: str) -> str:
+    cfg = VOICE_MAP.get(voice_id, VOICE_MAP["sokha"])
     temp_file = os.path.join(AUDIO_DIR, f"temp_{uuid.uuid4()}.mp3")
     final_filename = f"{uuid.uuid4()}.mp3"
     final_filepath = os.path.join(AUDIO_DIR, final_filename)
 
     try:
-        communicate = edge_tts.Communicate(cleaned, cfg["edge_voice"])
+        communicate = edge_tts.Communicate(text, cfg["edge"], rate=rate)
         await communicate.save(temp_file)
 
         with open(temp_file, "rb") as f:
@@ -128,13 +90,9 @@ async def generate_voice(req: TTSRequest):
             f"Content-Type: audio/mpeg\r\n\r\n"
         ).encode("utf-8") + audio_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
 
-        host = "api.elevenlabs.io"
-        path = f"/v1/speech-to-speech/{cfg['el_voice_id']}"
-        url = "https://" + host + path
-
-        request = urllib.request.Request(
-            url,
-            data=body,
+        url = "https://" + "api.elevenlabs.io" + f"/v1/speech-to-speech/{cfg['el']}"
+        req = urllib.request.Request(
+            url, data=body,
             headers={
                 "xi-api-key": ELEVENLABS_API_KEY,
                 "Content-Type": f"multipart/form-data; boundary={boundary}",
@@ -142,20 +100,88 @@ async def generate_voice(req: TTSRequest):
             },
             method="POST"
         )
-        with urllib.request.urlopen(request) as resp:
+        with urllib.request.urlopen(req) as resp:
             with open(final_filepath, "wb") as out_f:
                 out_f.write(resp.read())
-
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"មានបញ្ហាក្នុងការបង្កើតសំឡេង៖ {str(e)}")
     finally:
         if os.path.exists(temp_file):
             os.remove(temp_file)
 
-    return {
-        "success": True,
-        "audio_url": f"/api/download/{final_filename}"
-    }
+    return final_filename
+
+@app.get("/api/status/{user_id}")
+def check_status(user_id: str):
+    if user_id == "MN-82647":
+        return {"is_vip": True, "days_remaining": 3650}
+
+    conn = sqlite3.connect("mn_studio.db")
+    cursor = conn.cursor()
+    cursor.execute("SELECT expiry_date FROM users WHERE user_id = ?", (user_id,))
+    row = cursor.fetchone()
+    conn.close()
+
+    if not row or not row[0]:
+        return {"is_vip": False, "days_remaining": 0}
+
+    expiry = datetime.fromisoformat(row[0])
+    now = datetime.now()
+    if expiry > now:
+        return {"is_vip": True, "days_remaining": (expiry - now).days + 1}
+    return {"is_vip": False, "days_remaining": 0}
+
+@app.post("/api/generate")
+async def generate_voice(req: TTSRequest):
+    if not ELEVENLABS_API_KEY:
+        raise HTTPException(status_code=500, detail="មិនទាន់បានដាក់ ELEVENLABS_API_KEY ក្នុង Server ទេ!")
+
+    if req.is_demo:
+        demo_txt = "សួស្តី! ស្វាគមន៍មកកាន់ អឹមអ៊ិន វ៉យ ស្ទូឌីយោ! នេះគឺជាសំឡេងគំរូរបស់យើងខ្ញុំ។"
+        try:
+            fname = await create_cloned_audio(demo_txt, req.voice_id, "+0%")
+            return {"success": True, "audio_url": f"/api/download/{fname}"}
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"មានបញ្ហា៖ {str(e)}")
+
+    cleaned = clean_text(req.text)
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="សូមបញ្ចូលអត្ថបទជាមុនសិន!")
+    if len(cleaned) > 50000:
+        raise HTTPException(status_code=400, detail="អត្ថបទវែងពេក (អតិបរមា 50,000 តួអក្សរ)")
+
+    status = check_status(req.user_id)
+    if not status["is_vip"]:
+        raise HTTPException(status_code=403, detail="សូមទិញកញ្ចប់សមាជិក $10.00/ខែ ជាមុនសិន!")
+
+    try:
+        fname = await create_cloned_audio(cleaned, req.voice_id, req.rate)
+        return {"success": True, "audio_url": f"/api/download/{fname}"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"មានបញ្ហាក្នុងការបង្កើតសំឡេង៖ {str(e)}")
+
+@app.post("/api/ai-write")
+def ai_write_script(req: AIWriteRequest):
+    status = check_status(req.user_id)
+    if not status["is_vip"]:
+        raise HTTPException(status_code=403, detail="មុខងារ AI សរសេរអត្ថបទ សម្រាប់តែសមាជិក VIP ប៉ុណ្ណោះ!")
+    if not GEMINI_API_KEY:
+        raise HTTPException(status_code=500, detail="មិនទាន់មាន GEMINI_API_KEY ក្នុង Server ទេ!")
+    if not req.topic.strip():
+        raise HTTPException(status_code=400, detail="សូមវាយប្រធានបទដែលចង់ឱ្យ AI សរសេរជាមុនសិន!")
+
+    prompt = (
+        f"សូមសរសេរអត្ថបទនិយាយផ្សព្វផ្សាយ ឬអត្ថបទវីដេអូខ្លីជាភាសាខ្មែរដ៏ទាក់ទាញ ធម្មជាតិ និងពិរោះរណ្តំ អំពីប្រធានបទ៖ '{req.topic}'។ "
+        "សរសេរតែអត្ថបទសម្រាប់អាននិយាយសុទ្ធប្រហែល ៣ ទៅ ៥ ប្រយោគ កុំដាក់សញ្ញាផ្កាយ (*) ឬ Emoji ឱ្យសោះ ហើយបម្លែងពាក្យអង់គ្លេសទៅជាសូរសំឡេងអក្សរខ្មែរ។"
+    )
+    try:
+        url = "https://" + "https://googleapis.com" + f"/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+        payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
+        r = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(r) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            script = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+            return {"success": True, "script": script}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"AI មិនអាចសរសេរបានទេ៖ {str(e)}")
 
 @app.get("/api/download/{filename}")
 def download_audio(filename: str):
@@ -175,20 +201,37 @@ def approve_vip(req: ApproveRequest, x_admin_key: str = Header(None)):
     row = cursor.fetchone()
 
     now = datetime.now()
+    if req.days <= 0:
+        cursor.execute("DELETE FROM users WHERE user_id = ?", (req.user_id,))
+        conn.commit()
+        conn.close()
+        return {"success": True, "user_id": req.user_id, "message": "បានបិទសិទ្ធិរួចរាល់"}
+
     if row and row[0] and datetime.fromisoformat(row[0]) > now:
         new_expiry = datetime.fromisoformat(row[0]) + timedelta(days=req.days)
     else:
         new_expiry = now + timedelta(days=req.days)
 
-    cursor.execute(
-        "INSERT OR REPLACE INTO users (user_id, expiry_date) VALUES (?, ?)",
-        (req.user_id, new_expiry.isoformat())
-    )
+    cursor.execute("INSERT OR REPLACE INTO users (user_id, expiry_date) VALUES (?, ?)", (req.user_id, new_expiry.isoformat()))
     conn.commit()
     conn.close()
+    return {"success": True, "user_id": req.user_id, "new_expiry_date": new_expiry.strftime("%Y-%m-%d %H:%M")}
 
-    return {
-        "success": True,
-        "user_id": req.user_id,
-        "new_expiry_date": new_expiry.strftime("%Y-%m-%d %H:%M")
-    }
+@app.get("/api/admin/users")
+def list_users(x_admin_key: str = Header(None)):
+    if x_admin_key != ADMIN_SECRET_KEY:
+        raise HTTPException(status_code=401, detail="លេខកូដសម្ងាត់ Admin មិនត្រឹមត្រូវ!")
+
+    conn = sqlite3.connect("mn_studio.db")
+    cursor = conn.cursor()
+    cursor.execute("SELECT user_id, expiry_date FROM users ORDER BY expiry_date DESC")
+    rows = cursor.fetchall()
+    conn.close()
+
+    now = datetime.now()
+    result = []
+    for uid, exp in rows:
+        dt = datetime.fromisoformat(exp)
+        days = max(0, (dt - now).days + 1) if dt > now else 0
+        result.append({"user_id": uid, "days_remaining": days, "expiry": dt.strftime("%Y-%m-%d")})
+    return {"users": result}
