@@ -99,7 +99,10 @@ def generate_voice(req: TTSRequest):
     filepath = os.path.join(AUDIO_DIR, filename)
 
     try:
-        url = f"https://elevenlabs.io{el_voice_id}"
+        host = "api.elevenlabs.io"
+        path = f"/v1/text-to-speech/{el_voice_id}"
+        url = "https://" + host + path
+
         payload = json.dumps({
             "text": cleaned,
             "model_id": "eleven_v3",
