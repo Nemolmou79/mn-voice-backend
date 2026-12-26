@@ -3,12 +3,12 @@ import re
 import uuid
 import sqlite3
 import urllib.request
-import json
 from datetime import datetime, timedelta
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+import edge_tts
 
 app = FastAPI(title="MN Voice Studio API")
 
@@ -40,9 +40,18 @@ def init_db():
 init_db()
 
 VOICE_MAP = {
-    "sokha": "zOl3dPcOTT5RwQMeGFB4",
-    "bopha": "v6yz9RUqZmGMeXFumsjk",
-    "dara": "zOl3dPcOTT5RwQMeGFB4"
+    "sokha": {
+        "edge_voice": "km-KH-PisethNeural",
+        "el_voice_id": "zOl3dPcOTT5RwQMeGFB4"
+    },
+    "bopha": {
+        "edge_voice": "km-KH-SreymomNeural",
+        "el_voice_id": "v6yz9RUqZmGMeXFumsjk"
+    },
+    "dara": {
+        "edge_voice": "km-KH-PisethNeural",
+        "el_voice_id": "zOl3dPcOTT5RwQMeGFB4"
+    }
 }
 
 def clean_text(text: str) -> str:
@@ -80,7 +89,7 @@ def check_status(user_id: str):
         return {"is_vip": False, "days_remaining": 0}
 
 @app.post("/api/generate")
-def generate_voice(req: TTSRequest):
+async def generate_voice(req: TTSRequest):
     cleaned = clean_text(req.text)
     if not cleaned:
         raise HTTPException(status_code=400, detail="សូមបញ្ចូលអត្ថបទជាមុនសិន!")
@@ -94,44 +103,58 @@ def generate_voice(req: TTSRequest):
     if not ELEVENLABS_API_KEY:
         raise HTTPException(status_code=500, detail="មិនទាន់បានដាក់ ELEVENLABS_API_KEY ក្នុង Server ទេ!")
 
-    el_voice_id = VOICE_MAP.get(req.voice_id, VOICE_MAP["sokha"])
-    filename = f"{uuid.uuid4()}.mp3"
-    filepath = os.path.join(AUDIO_DIR, filename)
+    cfg = VOICE_MAP.get(req.voice_id, VOICE_MAP["sokha"])
+    temp_file = os.path.join(AUDIO_DIR, f"temp_{uuid.uuid4()}.mp3")
+    final_filename = f"{uuid.uuid4()}.mp3"
+    final_filepath = os.path.join(AUDIO_DIR, final_filename)
 
     try:
-        host = "api.elevenlabs.io"
-        path = f"/v1/text-to-speech/{el_voice_id}"
-        url = "https://" + host + path
+        communicate = edge_tts.Communicate(cleaned, cfg["edge_voice"])
+        await communicate.save(temp_file)
 
-        payload = json.dumps({
-            "text": cleaned,
-            "model_id": "eleven_v4",
-            "language_code": "km",
-            "voice_settings": {
-                "stability": 0.85,
-                "similarity_boost": 0.90
-            }
-        }).encode("utf-8")
+        with open(temp_file, "rb") as f:
+            audio_bytes = f.read()
+
+        boundary = "----WebKitFormBoundary7MA4YWxkTrZu0gW"
+        body = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="model_id"\r\n\r\n'
+            f"eleven_multilingual_sts_v2\r\n"
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="voice_settings"\r\n\r\n'
+            f'{{"stability": 0.75, "similarity_boost": 0.85}}\r\n'
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="audio"; filename="input.mp3"\r\n'
+            f"Content-Type: audio/mpeg\r\n\r\n"
+        ).encode("utf-8") + audio_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+        host = "api.elevenlabs.io"
+        path = f"/v1/speech-to-speech/{cfg['el_voice_id']}"
+        url = "https://" + host + path
 
         request = urllib.request.Request(
             url,
-            data=payload,
+            data=body,
             headers={
                 "xi-api-key": ELEVENLABS_API_KEY,
-                "Content-Type": "application/json",
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
                 "Accept": "audio/mpeg"
             },
             method="POST"
         )
         with urllib.request.urlopen(request) as resp:
-            with open(filepath, "wb") as f:
-                f.write(resp.read())
+            with open(final_filepath, "wb") as out_f:
+                out_f.write(resp.read())
+
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"មានបញ្ហាក្នុងការបង្កើតសំឡេង៖ {str(e)}")
+    finally:
+        if os.path.exists(temp_file):
+            os.remove(temp_file)
 
     return {
         "success": True,
-        "audio_url": f"/api/download/{filename}"
+        "audio_url": f"/api/download/{final_filename}"
     }
 
 @app.get("/api/download/{filename}")
