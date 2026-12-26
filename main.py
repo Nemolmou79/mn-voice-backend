@@ -108,8 +108,8 @@ def generate_voice(req: TTSRequest):
             "model_id": "eleven_v4",
             "language_code": "km",
             "voice_settings": {
-                "stability": 0.5,
-                "similarity_boost": 0.8
+                "stability": 0.85,
+                "similarity_boost": 0.90
             }
         }).encode("utf-8")
 
