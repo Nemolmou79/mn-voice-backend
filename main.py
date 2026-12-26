@@ -105,7 +105,8 @@ def generate_voice(req: TTSRequest):
 
         payload = json.dumps({
             "text": cleaned,
-            "model_id": "eleven_v3",
+            "model_id": "eleven_v4",
+            "language_code": "km",
             "voice_settings": {
                 "stability": 0.5,
                 "similarity_boost": 0.8
