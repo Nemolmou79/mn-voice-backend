@@ -1,12 +1,15 @@
 import os
+import re
 import uuid
+import wave
 import sqlite3
 from datetime import datetime, timedelta
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-import edge_tts
+from google import genai
+from google.genai import types
 
 app = FastAPI(title="MN Voice Studio API")
 
@@ -19,6 +22,7 @@ app.add_middleware(
 )
 
 ADMIN_SECRET_KEY = "MN_VIP_2026_SECRET"
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 AUDIO_DIR = "generated_audio"
 os.makedirs(AUDIO_DIR, exist_ok=True)
 
@@ -37,10 +41,22 @@ def init_db():
 init_db()
 
 VOICE_MAP = {
-    "sokha": {"voice": "km-KH-PisethNeural", "rate": "+0%", "pitch": "+0Hz"},
-    "bopha": {"voice": "km-KH-SreymomNeural", "rate": "+0%", "pitch": "+0Hz"},
-    "dara":  {"voice": "km-KH-PisethNeural", "rate": "-5%", "pitch": "-15Hz"},
+    "sokha": {
+        "voice_name": "Puck",
+        "style": "Speak naturally in Khmer with a warm, friendly, and clear male voice:"
+    },
+    "bopha": {
+        "voice_name": "Aoede",
+        "style": "Speak naturally in Khmer with a bright, cheerful, and engaging female voice:"
+    },
+    "dara": {
+        "voice_name": "Fenrir",
+        "style": "Speak naturally in Khmer with a deep, confident, and authoritative male commercial voice:"
+    }
 }
+
+def clean_text(text: str) -> str:
+    return re.sub(r'[^\w\s\u1780-\u17FF.,!?។៕៖-]', '', text).strip()
 
 class TTSRequest(BaseModel):
     user_id: str
@@ -71,28 +87,47 @@ def check_status(user_id: str):
         return {"is_vip": False, "days_remaining": 0}
 
 @app.post("/api/generate")
-async def generate_voice(req: TTSRequest):
-    if not req.text.strip():
+def generate_voice(req: TTSRequest):
+    cleaned = clean_text(req.text)
+    if not cleaned:
         raise HTTPException(status_code=400, detail="សូមបញ្ចូលអត្ថបទជាមុនសិន!")
-    if len(req.text) > 50000:
+    if len(cleaned) > 50000:
         raise HTTPException(status_code=400, detail="អត្ថបទវែងពេក (អតិបរមា 50,000 តួអក្សរ)")
 
     status = check_status(req.user_id)
     if not status["is_vip"]:
         raise HTTPException(status_code=403, detail="សូមទិញកញ្ចប់សមាជិក $10.00/ខែ ជាមុនសិន!")
 
+    if not GEMINI_API_KEY:
+        raise HTTPException(status_code=500, detail="មិនទាន់បានដាក់ GEMINI_API_KEY ក្នុង Server ទេ!")
+
     voice_cfg = VOICE_MAP.get(req.voice_id, VOICE_MAP["sokha"])
-    filename = f"{uuid.uuid4()}.mp3"
+    filename = f"{uuid.uuid4()}.wav"
     filepath = os.path.join(AUDIO_DIR, filename)
 
     try:
-        communicate = edge_tts.Communicate(
-            text=req.text,
-            voice=voice_cfg["voice"],
-            rate=voice_cfg["rate"],
-            pitch=voice_cfg["pitch"]
+        client = genai.Client(api_key=GEMINI_API_KEY)
+        prompt = f"{voice_cfg['style']}\n\n{cleaned}"
+        response = client.models.generate_content(
+            model="gemini-2.5-flash-preview-tts",
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_modalities=["AUDIO"],
+                speech_config=types.SpeechConfig(
+                    voice_config=types.VoiceConfig(
+                        prebuilt_voice_config=types.PrebuiltVoiceConfig(
+                            voice_name=voice_cfg["voice_name"]
+                        )
+                    )
+                )
+            )
         )
-        await communicate.save(filepath)
+        pcm_data = response.candidates[0].content.parts[0].inline_data.data
+        with wave.open(filepath, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(24000)
+            wf.writeframes(pcm_data)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"មានបញ្ហាក្នុងការបង្កើតសំឡេង៖ {str(e)}")
 
@@ -106,7 +141,7 @@ def download_audio(filename: str):
     filepath = os.path.join(AUDIO_DIR, filename)
     if not os.path.exists(filepath):
         raise HTTPException(status_code=404, detail="រកមិនឃើញឯកសារសំឡេងទេ")
-    return FileResponse(filepath, media_type="audio/mpeg", filename="MN_Voice_Studio.mp3")
+    return FileResponse(filepath, media_type="audio/wav", filename="MN_Voice_Studio.wav")
 
 @app.post("/api/admin/approve")
 def approve_vip(req: ApproveRequest, x_admin_key: str = Header(None)):
