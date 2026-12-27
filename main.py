@@ -30,20 +30,8 @@ os.makedirs(AUDIO_DIR, exist_ok=True)
 def init_db():
     conn = sqlite3.connect("mn_studio.db")
     cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            user_id TEXT PRIMARY KEY,
-            expiry_date TEXT
-        )
-    """)
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS custom_voices (
-            id TEXT PRIMARY KEY,
-            user_id TEXT,
-            name TEXT,
-            el_voice_id TEXT
-        )
-    """)
+    cursor.execute("CREATE TABLE IF NOT EXISTS users (user_id TEXT PRIMARY KEY, expiry_date TEXT)")
+    cursor.execute("CREATE TABLE IF NOT EXISTS custom_voices (id TEXT PRIMARY KEY, user_id TEXT, name TEXT, el_voice_id TEXT)")
     conn.commit()
     conn.close()
 
@@ -56,12 +44,12 @@ VOICE_MAP = {
     "sophea": {"edge": "km-KH-SreymomNeural", "el": "t1pKKQwdo4TQe0AJxk8L", "rate": "+0%", "pitch": "+0Hz"},
     "kunthea": {"edge": "km-KH-SreymomNeural", "el": "mIQvK6mTuN1DVY8qfUCq", "rate": "+0%", "pitch": "+0Hz"},
     "bopha": {"edge": "km-KH-SreymomNeural", "el": "3oKJxtHwnet34JzJnWLy", "rate": "+0%", "pitch": "+0Hz"},
-    "dara": {"edge": "km-KH-PisethNeural", "el": "zOl3dPcOTT5RwQMeGFB4", "rate": "-5%", "pitch": "-5Hz"},
-    "narrator": {"edge": "km-KH-PisethNeural", "el": "0mpc5wFIX03k4pg0C8bG", "rate": "-8%", "pitch": "-3Hz"},
-    "powerful_m": {"edge": "km-KH-PisethNeural", "el": "zOl3dPcOTT5RwQMeGFB4", "rate": "+2%", "pitch": "-6Hz"},
+    "dara": {"edge": "km-KH-PisethNeural", "el": "0mpc5wFIX03k4pg0C8bG", "rate": "-5%", "pitch": "-3Hz"},
+    "narrator": {"edge": "km-KH-PisethNeural", "el": "zOl3dPcOTT5RwQMeGFB4", "rate": "-6%", "pitch": "-2Hz"},
+    "powerful_m": {"edge": "km-KH-PisethNeural", "el": "0mpc5wFIX03k4pg0C8bG", "rate": "+2%", "pitch": "-4Hz"},
     "powerful_f": {"edge": "km-KH-SreymomNeural", "el": "t1pKKQwdo4TQe0AJxk8L", "rate": "+2%", "pitch": "-2Hz"},
-    "young_m": {"edge": "km-KH-PisethNeural", "el": "0mpc5wFIX03k4pg0C8bG", "rate": "+8%", "pitch": "+5Hz"},
-    "young_f": {"edge": "km-KH-SreymomNeural", "el": "3oKJxtHwnet34JzJnWLy", "rate": "+8%", "pitch": "+6Hz"}
+    "young_m": {"edge": "km-KH-PisethNeural", "el": "zOl3dPcOTT5RwQMeGFB4", "rate": "+6%", "pitch": "+3Hz"},
+    "young_f": {"edge": "km-KH-SreymomNeural", "el": "3oKJxtHwnet34JzJnWLy", "rate": "+6%", "pitch": "+4Hz"}
 }
 
 def clean_text(text: str) -> str:
@@ -112,8 +100,11 @@ async def create_cloned_audio(text: str, voice_id: str, user_rate: str) -> str:
             f'Content-Disposition: form-data; name="model_id"\r\n\r\n'
             f"eleven_multilingual_sts_v2\r\n"
             f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="remove_background_noise"\r\n\r\n'
+            f"true\r\n"
+            f"--{boundary}\r\n"
             f'Content-Disposition: form-data; name="voice_settings"\r\n\r\n'
-            f'{{"stability": 0.78, "similarity_boost": 0.85}}\r\n'
+            f'{{"stability": 0.85, "similarity_boost": 0.98, "style": 0.25}}\r\n'
             f"--{boundary}\r\n"
             f'Content-Disposition: form-data; name="audio"; filename="input.mp3"\r\n'
             f"Content-Type: audio/mpeg\r\n\r\n"
@@ -122,11 +113,7 @@ async def create_cloned_audio(text: str, voice_id: str, user_rate: str) -> str:
         url = "https://" + "api.elevenlabs.io" + f"/v1/speech-to-speech/{cfg['el']}"
         req = urllib.request.Request(
             url, data=body,
-            headers={
-                "xi-api-key": ELEVENLABS_API_KEY,
-                "Content-Type": f"multipart/form-data; boundary={boundary}",
-                "Accept": "audio/mpeg"
-            },
+            headers={"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": f"multipart/form-data; boundary={boundary}", "Accept": "audio/mpeg"},
             method="POST"
         )
         with urllib.request.urlopen(req) as resp:
@@ -208,10 +195,7 @@ async def clone_voice(user_id: str = Form(...), name: str = Form(...), file: Upl
     url = "https://" + "api.elevenlabs.io" + "/v1/voices/add"
     req = urllib.request.Request(
         url, data=body,
-        headers={
-            "xi-api-key": ELEVENLABS_API_KEY,
-            "Content-Type": f"multipart/form-data; boundary={boundary}"
-        },
+        headers={"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": f"multipart/form-data; boundary={boundary}"},
         method="POST"
     )
     try:
@@ -250,9 +234,8 @@ def ai_write_script(req: AIWriteRequest):
         "សរសេរតែអត្ថបទសម្រាប់អាននិយាយសុទ្ធប្រហែល ៣ ទៅ ៥ ប្រយោគ កុំដាក់សញ្ញាផ្កាយ (*) ឬ Emoji ឱ្យសោះ ហើយបម្លែងពាក្យអង់គ្លេសទៅជាសូរសំឡេងអក្សរខ្មែរ។"
     )
     try:
-            base_g = "https://generativelanguage." + "googleapis.com"
+        base_g = "https://generativelanguage." + "googleapis.com"
         url = f"{base_g}/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-
         payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
         r = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(r) as resp:
