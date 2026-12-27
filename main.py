@@ -52,16 +52,16 @@ init_db()
 VOICE_MAP = {
     "mn_male": {"edge": "km-KH-PisethNeural", "el": "zOl3dPcOTT5RwQMeGFB4", "rate": "+0%", "pitch": "+0Hz"},
     "mn_female": {"edge": "km-KH-SreymomNeural", "el": "v6yz9RUqZmGMeXFumsjk", "rate": "+0%", "pitch": "+0Hz"},
-    "piseth": {"edge": "km-KH-PisethNeural", "el": "zOl3dPcOTT5RwQMeGFB4", "rate": "+0%", "pitch": "-2Hz"},
-    "sophea": {"edge": "km-KH-SreymomNeural", "el": "v6yz9RUqZmGMeXFumsjk", "rate": "+0%", "pitch": "+2Hz"},
-    "kunthea": {"edge": "km-KH-SreymomNeural", "el": "v6yz9RUqZmGMeXFumsjk", "rate": "-5%", "pitch": "+4Hz"},
-    "bopha": {"edge": "km-KH-SreymomNeural", "el": "v6yz9RUqZmGMeXFumsjk", "rate": "+5%", "pitch": "+3Hz"},
+    "piseth": {"edge": "km-KH-PisethNeural", "el": "0mpc5wFIX03k4pg0C8bG", "rate": "+0%", "pitch": "+0Hz"},
+    "sophea": {"edge": "km-KH-SreymomNeural", "el": "t1pKKQwdo4TQe0AJxk8L", "rate": "+0%", "pitch": "+0Hz"},
+    "kunthea": {"edge": "km-KH-SreymomNeural", "el": "mIQvK6mTuN1DVY8qfUCq", "rate": "+0%", "pitch": "+0Hz"},
+    "bopha": {"edge": "km-KH-SreymomNeural", "el": "3oKJxtHwnet34JzJnWLy", "rate": "+0%", "pitch": "+0Hz"},
     "dara": {"edge": "km-KH-PisethNeural", "el": "zOl3dPcOTT5RwQMeGFB4", "rate": "-5%", "pitch": "-5Hz"},
-    "narrator": {"edge": "km-KH-PisethNeural", "el": "zOl3dPcOTT5RwQMeGFB4", "rate": "-8%", "pitch": "-3Hz"},
+    "narrator": {"edge": "km-KH-PisethNeural", "el": "0mpc5wFIX03k4pg0C8bG", "rate": "-8%", "pitch": "-3Hz"},
     "powerful_m": {"edge": "km-KH-PisethNeural", "el": "zOl3dPcOTT5RwQMeGFB4", "rate": "+2%", "pitch": "-6Hz"},
-    "powerful_f": {"edge": "km-KH-SreymomNeural", "el": "v6yz9RUqZmGMeXFumsjk", "rate": "+2%", "pitch": "-2Hz"},
-    "young_m": {"edge": "km-KH-PisethNeural", "el": "zOl3dPcOTT5RwQMeGFB4", "rate": "+8%", "pitch": "+5Hz"},
-    "young_f": {"edge": "km-KH-SreymomNeural", "el": "v6yz9RUqZmGMeXFumsjk", "rate": "+8%", "pitch": "+6Hz"}
+    "powerful_f": {"edge": "km-KH-SreymomNeural", "el": "t1pKKQwdo4TQe0AJxk8L", "rate": "+2%", "pitch": "-2Hz"},
+    "young_m": {"edge": "km-KH-PisethNeural", "el": "0mpc5wFIX03k4pg0C8bG", "rate": "+8%", "pitch": "+5Hz"},
+    "young_f": {"edge": "km-KH-SreymomNeural", "el": "3oKJxtHwnet34JzJnWLy", "rate": "+8%", "pitch": "+6Hz"}
 }
 
 def clean_text(text: str) -> str:
@@ -137,7 +137,6 @@ async def create_cloned_audio(text: str, voice_id: str, user_rate: str) -> str:
             os.remove(temp_file)
 
     return final_filename
-
 @app.get("/api/status/{user_id}")
 def check_status(user_id: str):
     if user_id == "MN-82647":
@@ -251,9 +250,9 @@ def ai_write_script(req: AIWriteRequest):
         "សរសេរតែអត្ថបទសម្រាប់អាននិយាយសុទ្ធប្រហែល ៣ ទៅ ៥ ប្រយោគ កុំដាក់សញ្ញាផ្កាយ (*) ឬ Emoji ឱ្យសោះ ហើយបម្លែងពាក្យអង់គ្លេសទៅជាសូរសំឡេងអក្សរខ្មែរ។"
     )
     try:
-        g_host = "https://googleapis.com"
-        g_path = f"/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-        url = "https://" + g_host + g_path
+            base_g = "https://generativelanguage." + "googleapis.com"
+        url = f"{base_g}/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+
         payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
         r = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(r) as resp:
